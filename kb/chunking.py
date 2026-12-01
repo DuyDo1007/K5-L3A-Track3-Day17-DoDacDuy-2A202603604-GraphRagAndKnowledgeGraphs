@@ -45,8 +45,68 @@ def heading_chunks(page: dict, max_chars: int = 2000) -> list[dict]:
         most ~max_chars, each piece keeping the same breadcrumb.
       * Chunk text = breadcrumb + "\\n\\n" + body. Use _chunk() to build the dict.
     """
-    # Part 2 — TODO: walk the lines, track the heading path, flush a chunk per section
-    raise NotImplementedError("TODO(Part 2): walk the lines, track the heading path, flush a chunk per section")
+    if max_chars <= 0:
+        raise ValueError("max_chars must be positive")
+    out, path, lines = [], [], []
+    fence = None
+
+    def flush():
+        breadcrumb = " > ".join([page["title"]] + [text for _, text in path])
+        # Paragraphs and fenced blocks are indivisible, even if one exceeds the target.
+        blocks, block, code = [], [], None
+        for line in lines:
+            marker = re.match(r"^\s*(`{3,}|~{3,})", line)
+            if marker:
+                token = marker.group(1)
+                if code is None:
+                    if block:
+                        blocks.append("\n".join(block))
+                        block = []
+                    code = token
+                elif token[0] == code[0] and len(token) >= len(code):
+                    code = None
+            block.append(line)
+            if not code and (not line.strip() or marker):
+                blocks.append("\n".join(block))
+                block = []
+        if block:
+            blocks.append("\n".join(block))
+        piece = ""
+        for block in blocks:
+            block = block.strip()
+            if not block:
+                continue
+            if piece and len(piece) + 2 + len(block) > max_chars:
+                out.append(_chunk(page, len(out), breadcrumb, piece))
+                piece = ""
+            piece = piece + "\n\n" + block if piece else block
+        if piece:
+            out.append(_chunk(page, len(out), breadcrumb, piece))
+
+    for line in page["markdown"].splitlines():
+        marker = re.match(r"^\s*(`{3,}|~{3,})", line)
+        if marker:
+            token = marker.group(1)
+            if fence is None:
+                fence = token
+            elif token[0] == fence[0] and len(token) >= len(fence):
+                fence = None
+            lines.append(line)
+            continue
+        heading = _HEADING.match(line) if fence is None else None
+        if heading:
+            flush()
+            lines = []
+            level, title = len(heading.group(1)), heading.group(2).strip()
+            path = [(n, t) for n, t in path if n < level]
+            if level > 1:
+                path.append((level, title))
+        else:
+            lines.append(line)
+    flush()
+    for chunk in out:
+        chunk["text"] = chunk["breadcrumb"] + "\n\n" + chunk["text"]
+    return out
 
 
 def _chunk(page: dict, i: int, breadcrumb: str, text: str) -> dict:
